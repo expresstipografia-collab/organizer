@@ -154,6 +154,14 @@ body.dark .chips button.on{background:var(--line2)}
 .cal .ev.done{text-decoration:line-through;color:var(--muted)}
 .cal .ev.date::before{background:var(--accent)}
 .cal .more{font-size:11px;color:var(--muted);margin-top:2px}
+.cal .day.shift{box-shadow:inset 3px 0 0 var(--warn)}
+.cal .day.shift .num{color:var(--warn);font-weight:600}
+.cal .day.today.shift .num{color:var(--on-accent)}
+.cal .sh{font-size:11px;line-height:1.35;color:var(--warn);font-weight:550;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.legend i.s{width:3px;height:10px;border-radius:1px;background:var(--warn)}
+.shiftnote{display:inline-flex;align-items:center;gap:8px;font-size:13.5px;color:var(--text2);margin:0 0 16px}
+.shiftnote i{width:3px;height:14px;border-radius:1px;background:var(--warn);display:inline-block}
+.shiftnote.off i{background:var(--line2)}
 .legend{display:flex;gap:16px;font-size:12px;color:var(--muted);margin-top:10px}
 .legend span{display:inline-flex;align-items:center;gap:6px}
 .legend i{width:6px;height:6px;border-radius:50%;background:var(--muted);display:inline-block}
@@ -348,7 +356,7 @@ async function startCloud(){
                delete:()=>{ m.deleteDoc(ref).catch(()=>{}); return Promise.resolve(); } }; } };
     cfgRef=m.doc(fs,"users",u.uid,"meta","config");
     let cfgLoaded=false, itemsServer=false;
-    const u2=m.onSnapshot(cfgRef,{includeMetadataChanges:true},snap=>{ cfg=snap.exists()?snap.data():{}; if(!snap.metadata.fromCache){ cfgLoaded=true; afterSync(); } });
+    const u2=m.onSnapshot(cfgRef,{includeMetadataChanges:true},snap=>{ cfg=snap.exists()?snap.data():{}; if(cloudReady) softRender(); if(!snap.metadata.fromCache){ cfgLoaded=true; afterSync(); } });
     const u1=m.onSnapshot(col,{includeMetadataChanges:true},snap=>{
       synced.clear();
       snap.docs.forEach(d=>{ const o=Object.assign({},d.data(),{id:d.id}); synced.set(d.id,canon(o)); });
@@ -456,6 +464,18 @@ const parse = s => { const [y,m,d]=s.split("-").map(Number); return new Date(y,m
 const todayISO = () => iso(new Date());
 const addDays = (s,n) => { const d=parse(s); d.setDate(d.getDate()+n); return iso(d); };
 const diffDays = (a,b) => Math.round((parse(b)-parse(a))/86400000);
+
+/* ---- график смен (2 через 2, воскресенье выходной) ---- */
+const DEFAULT_SHIFT = { on:true, label:"Муж", start:"2026-12-01", work:2, off:2, sunOff:true };
+function shiftCfg(){ const c=(!LOCAL&&cfg&&cfg.shift)||state.settings.shift; return Object.assign({},DEFAULT_SHIFT,c||{}); }
+function setShiftCfg(c){ state.settings.shift=c; save(); if(!LOCAL&&FB&&cfgRef) saveCfg({shift:c}); }
+function isShift(s){
+  const c=shiftCfg(); if(!c.on||!c.start) return false;
+  const w=Math.max(1,c.work|0), o=Math.max(0,c.off|0), n=diffDays(c.start,s);
+  if(n<0) return false;
+  if(c.sunOff && parse(s).getDay()===0) return false;
+  return n%(w+o)<w;
+}
 const MONTHS = ["января","февраля","марта","апреля","мая","июня","июля","августа","сентября","октября","ноября","декабря"];
 const MONTHS_N = ["Январь","Февраль","Март","Апрель","Май","Июнь","Июль","Август","Сентябрь","Октябрь","Ноябрь","Декабрь"];
 const DOW = ["воскресенье","понедельник","вторник","среда","четверг","пятница","суббота"];
@@ -636,7 +656,8 @@ function renderToday(){
   };
   const week=sortItems(state.items.filter(i=>{ const d=effDate(i); if(!d||(i.done&&i.type!=="date")||i.type==="idea") return false; const n=diffDays(t,d); return n>=1&&n<=7; }),"date");
   const dates=state.items.filter(i=>i.type==="date"&&i.date).sort((a,b)=>effDate(a).localeCompare(effDate(b))).slice(0,5);
-  return renderStats()+`<div class="cols">${col("work")}${col("home")}</div>
+  const sc=shiftCfg(), shNote=sc.on&&t>=sc.start?(()=>{ const a=isShift(t), b=isShift(addDays(t,1)); return `<div class="shiftnote ${a?"":"off"}"><i></i>${esc(sc.label)} сегодня ${a?"работает":"отдыхает"}, завтра ${b?"работает":"отдыхает"}</div>`; })():"";
+  return shNote+renderStats()+`<div class="cols">${col("work")}${col("home")}</div>
     <div class="sec"><h2>Ближайшие 7 дней</h2></div>${listHTML(week,"Неделя свободна",{showBlock:true})}
     <div class="sec"><h2>Памятные даты</h2></div>${listHTML(dates,"Добавьте дни рождения в разделе «Дом → Памятные даты»")}`;
 }
@@ -661,19 +682,20 @@ function renderCalendar(){
   const from=iso(days[0]), to=iso(days[41]), map={};
   state.items.forEach(it=>{ if(it.type==="idea"||it.type==="shop") return; occurrences(it,from,to).forEach(s=>(map[s]=map[s]||[]).push(it)); });
   Object.values(map).forEach(a=>a.sort((p,q)=>(p.time||"99").localeCompare(q.time||"99")));
-  const t=todayISO();
+  const t=todayISO(), sc=shiftCfg();
   let h=`<div class="card cal">`;
   ["Пн","Вт","Ср","Чт","Пт","Сб","Вс"].forEach(d=>h+=`<div class="dow">${d}</div>`);
   days.forEach(d=>{
-    const s=iso(d), evs=map[s]||[];
-    h+=`<div class="day ${d.getMonth()!==m?"other":""} ${s===t?"today":""} ${s===ui.calSel?"sel":""}" data-day="${s}"><div class="num">${d.getDate()}</div>`;
+    const s=iso(d), evs=map[s]||[], sh=isShift(s);
+    h+=`<div class="day ${d.getMonth()!==m?"other":""} ${s===t?"today":""} ${s===ui.calSel?"sel":""} ${sh?"shift":""}" data-day="${s}"><div class="num">${d.getDate()}</div>`;
+    if(sh) h+=`<div class="sh">${esc(sc.label)} работает</div>`;
     evs.slice(0,3).forEach(it=>h+=`<div class="ev ${it.block} ${it.type==="date"?(it.memorial?"mem":"date"):""} ${it.done&&it.type!=="date"?"done":""}">${it.time?it.time+" ":""}${esc(it.title)}</div>`);
     if(evs.length>3) h+=`<div class="more">ещё ${evs.length-3}</div>`;
     h+=`</div>`;
   });
-  h+=`</div><div class="legend"><span><i></i>Работа</span><span><i class="o"></i>Дом</span><span><i class="a"></i>Памятные даты</span></div>`;
+  h+=`</div><div class="legend"><span><i></i>Работа</span><span><i class="o"></i>Дом</span><span><i class="a"></i>Памятные даты</span>${sc.on?`<span><i class="s"></i>${esc(sc.label)} работает</span>`:""}</div>`;
   if(ui.calSel){
-    h+=`<div class="sec"><h2>${human(ui.calSel,true)}, ${DOW[parse(ui.calSel).getDay()]}</h2><span class="aux"></span></div>
+    h+=`<div class="sec"><h2>${human(ui.calSel,true)}, ${DOW[parse(ui.calSel).getDay()]}</h2><span class="aux">${sc.on?esc(sc.label)+(isShift(ui.calSel)?" работает":" отдыхает"):""}</span></div>
       ${listHTML(map[ui.calSel]||[],"Свободный день",{showBlock:true})}
       <div style="margin-top:12px"><button class="btn soft" data-act="addOnDay">${ic("plus","s")}Добавить на этот день</button></div>`;
   }
@@ -763,18 +785,25 @@ function toggleDone(id){
 
 /* ================= Настройки ================= */
 function openSettings(){
-  const last=state.settings.lastExport, perm=("Notification" in window)?Notification.permission:"unsupported";
+  const shc=shiftCfg(), last=state.settings.lastExport, perm=("Notification" in window)?Notification.permission:"unsupported";
   $("#modal").innerHTML=`<div class="settings"><h3>Настройки</h3>
     ${!LOCAL?`<div class="blk"><b>Аккаунт</b><p class="hint">Записи хранятся в вашем хранилище Firebase и одинаковы на всех устройствах, где вы вошли${user&&user.email?" как "+esc(user.email):""}. Без интернета всё работает, изменения отправятся позже. Задачи от Claude: ${cfg.inboxKey?"подключены":"не подключены"}.</p>
       <div class="bar"><button class="btn line" id="sImport">${ic("up","s")}Загрузить из файла</button><button class="btn line" id="sOut">Выйти</button></div></div>`:""}
     ${LOCAL?`<div class="blk"><b>Резервная копия</b><p class="hint">Данные хранятся только в этом браузере. Сохраняйте копию раз в одну-две недели. ${last?"Последняя: "+human(last,true)+".":"Копий ещё не было."}</p>
       <div class="bar"><button class="btn" id="sExport">${ic("down","s")}Сохранить в файл</button><button class="btn line" id="sImport">${ic("up","s")}Восстановить</button></div></div>`:""}
+    <div class="blk"><b>График смен</b><p class="hint">Рабочие дни отмечаются в календаре. Цикл считается от первого рабочего дня; в воскресенье выходной, даже если по циклу смена.</p>
+      <label class="cb" style="margin-bottom:10px"><input type="checkbox" id="shOn" ${shc.on?"checked":""}>Показывать в календаре</label>
+      <div class="grid"><div class="field"><label>Чей график</label><input id="shLabel" value="${esc(shc.label)}"></div><div class="field"><label>Первый рабочий день</label><input type="date" id="shStart" value="${shc.start}"></div></div>
+      <div class="grid"><div class="field"><label>Рабочих дней подряд</label><input type="number" min="1" max="14" id="shWork" value="${shc.work}"></div><div class="field"><label>Выходных подряд</label><input type="number" min="0" max="14" id="shOff" value="${shc.off}"></div></div>
+      <label class="cb"><input type="checkbox" id="shSun" ${shc.sunOff?"checked":""}>Воскресенье всегда выходной</label></div>
     <div class="blk"><b>Уведомления</b><p class="hint">Пока вкладка открыта, система покажет сводку раз в день и напомнит за 30 минут до записи со временем. Сейчас: ${perm==="granted"?"включены":perm==="denied"?"запрещены в настройках браузера":perm==="unsupported"?"не поддерживаются":"выключены"}.</p>
       <div class="bar"><button class="btn line" id="sNotif">${ic("bell","s")}Включить</button><button class="btn line" id="sTest">Проверить</button></div></div>
     <div class="blk"><b>Данные</b><p class="hint">Всего записей: ${state.items.length}.</p>
       <div class="bar"><button class="btn line" id="sDemo">Добавить примеры</button><button class="btn danger" id="sWipe">Удалить всё</button></div></div>
     <div class="foot"><button class="btn" id="sClose">Готово</button></div></div>`;
   $("#overlay").classList.add("show");
+  const shSave=()=>{ const c={ on:$("#shOn").checked, label:$("#shLabel").value.trim()||DEFAULT_SHIFT.label, start:$("#shStart").value||DEFAULT_SHIFT.start, work:Math.min(14,Math.max(1,parseInt($("#shWork").value)||2)), off:Math.min(14,Math.max(0,parseInt($("#shOff").value)||0)), sunOff:$("#shSun").checked }; setShiftCfg(c); render(); };
+  ["shOn","shLabel","shStart","shWork","shOff","shSun"].forEach(id=>$("#"+id).addEventListener("change",shSave));
   $("#sClose").onclick=closeModal; if($("#sOut")) $("#sOut").onclick=()=>{ closeModal(); FB.m.signOut(FB.auth); }; if($("#sExport")) $("#sExport").onclick=exportData; $("#sImport").onclick=()=>$("#importFile").click();
   $("#sNotif").onclick=()=>askNotif(true); $("#sTest").onclick=()=>notify("Органайзер","Так будут выглядеть напоминания",true);
   $("#sDemo").onclick=()=>{ addDemo(); closeModal(); render(); toast("Примеры добавлены"); };
