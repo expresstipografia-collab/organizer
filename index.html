@@ -743,8 +743,9 @@ function openForm(it, preset){
     if($("#fDel")) $("#fDel").onclick=()=>{ closeModal(); removeItem(f.id); };
     $("#fSave").onclick=()=>{
       grab();
-      if(!f.title.trim()){ $("#fTitle").focus(); $("#fTitle").style.borderBottomColor="var(--warn)"; return; }
-      if(f.type==="date" && !f.date){ $("#fDate").focus(); $("#fDate").style.borderColor="var(--warn)"; return; }
+      if(!f.title.trim() && (f.desc||"").trim()){ const lines=f.desc.trim().split(/\n+/); f.title=lines.shift().trim(); if(f.title.length>80){ f.title=f.title.slice(0,80).replace(/\s+\S*$/,"")+"…"; } else f.desc=lines.join("\n"); }
+      if(!f.title.trim()){ $("#fTitle").focus(); $("#fTitle").style.borderBottomColor="var(--warn)"; toast("Напишите название записи"); return; }
+      if(f.type==="date" && !f.date){ $("#fDate").focus(); $("#fDate").style.borderColor="var(--warn)"; toast("Укажите дату"); return; }
       f.title=f.title.trim();
       if(isNew){ f.id=uid(); f.created=Date.now(); f.done=false; state.items.push(f); }
       else { const i=state.items.findIndex(x=>x.id===f.id); state.items[i]=f; }
